@@ -106,5 +106,5 @@ PY
 
 # Verify that Frappe can connect to the database with the site's own credentials
 echo "Verifying Frappe database connectivity for ${SITE_NAME}..."
-bench --site "$SITE_NAME" mariadb -e "SELECT 1;" >/dev/null
+bench --site "$SITE_NAME" mariadb --skip-ssl -e "SELECT 1;" >/dev/null
 echo "Database connectivity confirmed for ${SITE_NAME}."
