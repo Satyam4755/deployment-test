@@ -33,26 +33,56 @@
 - name: Guard target environment
   import_playbook: guard.yml
 
-- name: Preflight the requested image version
+- name: Preflight the requested image reference
   hosts: all
   become: false
   gather_facts: false
   tasks:
-    - name: Validate the requested image version
+    - name: Validate the requested image digest when provided
+      ansible.builtin.assert:
+        that:
+          - erp_image_digest | string | trim | lower is match('^sha256:[0-9a-f]{64}$')
+        fail_msg: >-
+          erp_image_digest must be a valid sha256 digest
+          (sha256: followed by 64 hexadecimal characters). Got
+          '{{ erp_image_digest }}'.
+        quiet: true
+      when: erp_image_digest | default('', true) | string | trim | length > 0
+
+    - name: Validate the requested image version or digest
       ansible.builtin.assert:
         that:
           - erp_image_version is defined
-          - erp_image_version != 'latest'
-          - erp_image_version is match('^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')
+          - (erp_image_version | string | trim) != 'latest'
+          - >-
+            ((erp_image_version | string | trim) is match('^[Ss][Hh][Aa]256:'))
+            | ternary(
+                (erp_image_version | string | trim | lower) is match('^sha256:[0-9a-f]{64}$'),
+                (erp_image_version | string | trim) is match('^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')
+              )
         fail_msg: >-
-          erp_image_version must be defined as a valid semantic version
-          (e.g. '1.16.11'). The tag 'latest' is forbidden. Got
+          erp_image_version must be a valid semantic version (e.g. '1.16.11' or 'v1.16.11')
+          or a sha256 digest (sha256:<64 hex chars>). The tag 'latest' is forbidden. Got
           '{{ erp_image_version | default("<unset>") }}'.
         quiet: true
+      when: erp_image_digest | default('', true) | string | trim | length == 0
 
     - name: Construct the full image reference
       ansible.builtin.set_fact:
-        erp_image: "{{ erp_image_repository }}:{{ erp_image_version }}"
+        erp_image_ref: >-
+          {{ (erp_image_digest | default('', true) | string | trim | length > 0)
+             | ternary(erp_image_digest | default('', true) | string | trim | lower,
+                       ((erp_image_version | string | trim) is match('^[Ss][Hh][Aa]256:'))
+                       | ternary(erp_image_version | string | trim | lower,
+                                 (erp_image_version | string | trim) | regex_replace('^v', ''))) }}
+        erp_image: >-
+          {{ erp_image_repository }}{{ (((erp_image_digest | default('', true) | string | trim | length > 0)
+             or ((erp_image_version | string | trim) is match('^[Ss][Hh][Aa]256:'))) | ternary('@', ':')) }}{{
+             (erp_image_digest | default('', true) | string | trim | length > 0)
+             | ternary(erp_image_digest | default('', true) | string | trim | lower,
+                       ((erp_image_version | string | trim) is match('^[Ss][Hh][Aa]256:'))
+                       | ternary(erp_image_version | string | trim | lower,
+                                 (erp_image_version | string | trim) | regex_replace('^v', ''))) }}
 
     - name: Report what is currently running
       community.docker.docker_container_info:

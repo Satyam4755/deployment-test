@@ -7,7 +7,7 @@ name: Deploy Application
 # - Production requires approval from a designated reviewer (no self-review).
 # - Production runs only when explicitly requested via workflow_dispatch.
 #   A development deployment never triggers or queues production.
-# - A rollback is a deploy of an older version tag. There is no separate job.
+# - A rollback is a deploy of an older version tag or digest. There is no separate job.
 
 on:
   repository_dispatch:
@@ -70,10 +70,6 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "repository_dispatch" ]; then
-            if [ -n "$PAYLOAD_VERSION" ] && [ -n "$PAYLOAD_DIGEST" ]; then
-              echo "::error::Provide either client_payload.version or client_payload.digest in repository_dispatch, not both"
-              exit 1
-            fi
             if [ -z "$PAYLOAD_VERSION" ] && [ -z "$PAYLOAD_DIGEST" ]; then
               echo "::error::Missing client_payload.version or client_payload.digest in repository_dispatch event"
               exit 1
@@ -86,6 +82,7 @@ jobs:
               echo "::error::Automated repository_dispatch can only deploy to 'development'. Received: '$PAYLOAD_ENVIRONMENT'"
               exit 1
             fi
+            # Prefer immutable digest if the caller sends both digest and version metadata.
             if [ -n "$PAYLOAD_DIGEST" ]; then
               RAW_REF="$PAYLOAD_DIGEST"
               INPUT_SOURCE="digest"
@@ -121,6 +118,10 @@ jobs:
             echo "::error::Unsupported event trigger: $EVENT_NAME"
             exit 1
           fi
+
+          # Trim leading/trailing whitespace.
+          RAW_REF="${RAW_REF#"${RAW_REF%%[![:space:]]*}"}"
+          RAW_REF="${RAW_REF%"${RAW_REF##*[![:space:]]}"}"
 
           # Validate either an immutable sha256 digest or a semantic version tag.
           # A digest is never treated as a semantic version.

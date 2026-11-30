@@ -9,7 +9,7 @@ services:
       - -c
       - |
         set -euo pipefail
-        VERSION="{{ erp_image_version }}"
+        VERSION="{{ erp_image_ref }}"
         MARKER="/mnt/assets_vol/.built-for-$${VERSION}"
         echo "Refreshing assets in anonymous volume (image version $${VERSION})...";
 
