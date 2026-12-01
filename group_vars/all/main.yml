@@ -122,7 +122,7 @@ mariadb_image: "mariadb:11.8"
 # List of Frappe apps to install on the site. The image's init script or the
 # configurator installs these on fresh site creation.
 frappe_site_apps:
-  - erpnext
+  - blog
   - dhanada
 
 # --- generic ---
