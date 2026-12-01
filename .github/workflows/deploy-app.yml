@@ -103,7 +103,9 @@ jobs:
           # Enforce immutable digest-only deployments: tags, commit SHAs, and
           # malformed digests are rejected.
           if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::Invalid digest format: '$DIGEST'. Deployments accept immutable sha256 digests only (^sha256:[0-9a-f]{64}$); tags such as 1.16.14, v1.16.14, latest, develop, or sha-<commit> are rejected."
+            echo "::error::Invalid digest format: '$DIGEST'. Deployments accept immutable" \
+              "sha256 digests only (^sha256:[0-9a-f]{64}$); tags such as 1.16.14," \
+              "v1.16.14, latest, develop, or sha-<commit> are rejected."
             exit 1
           fi
 
@@ -144,7 +146,8 @@ jobs:
           set -euo pipefail
           set +x
           if [ -z "$TAILSCALE_AUTHKEY" ]; then
-            echo "::error::Secret TAILSCALE_AUTHKEY is not set on the 'development' environment. Add it under Settings -> Environments -> development -> Secrets."
+            echo "::error::Secret TAILSCALE_AUTHKEY is not set on the 'development'" \
+              "environment. Add it under Settings -> Environments -> development -> Secrets."
             exit 1
           fi
 

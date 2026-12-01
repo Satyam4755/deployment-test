@@ -206,7 +206,10 @@
       if [ -z "$TARGET_ID" ]; then
         docker image prune --all --force --filter "until={{ erp_prune_images_until | default('24h') }}";
       else
-        CANDIDATES="$(docker images --filter 'dangling=false' --filter "until={{ erp_prune_images_until | default('24h') }}" --format '{% raw %}{{.ID}}{% endraw %}' | grep -v "^${TARGET_ID:0:12}" || true)";
+        CANDIDATES="$(docker images --filter 'dangling=false'
+          --filter "until={{ erp_prune_images_until | default('24h') }}"
+          --format '{% raw %}{{.ID}}{% endraw %}'
+          | grep -v "^${TARGET_ID:0:12}" || true)";
         if [ -n "$CANDIDATES" ]; then
           echo "$CANDIDATES" | xargs -r docker rmi 2>/dev/null || true;
         fi
@@ -234,8 +237,19 @@
 
 - name: Inspect disk space and inodes on Docker storage filesystem
   ansible.builtin.command:
-    cmd: >-
-      python3 -c "import os, json; docker_root = '/var/lib/docker' if os.path.exists('/var/lib/docker') else '/'; st = os.statvfs(docker_root); print(json.dumps({'docker_root': docker_root, 'free_gb': round((st.f_bavail * st.f_frsize) / (1024**3), 2), 'total_gb': round((st.f_blocks * st.f_frsize) / (1024**3), 2), 'free_inodes': st.f_favail, 'total_inodes': st.f_files}))"
+    cmd: |
+      python3 -c '
+      import os, json
+      docker_root = "/var/lib/docker" if os.path.exists("/var/lib/docker") else "/"
+      st = os.statvfs(docker_root)
+      print(json.dumps({
+          "docker_root": docker_root,
+          "free_gb": round((st.f_bavail * st.f_frsize) / (1024**3), 2),
+          "total_gb": round((st.f_blocks * st.f_frsize) / (1024**3), 2),
+          "free_inodes": st.f_favail,
+          "total_inodes": st.f_files,
+      }))
+      '
   register: erp_storage_preflight_raw
   changed_when: false
   when: not ansible_check_mode
@@ -289,8 +303,19 @@
 
     - name: Re-inspect disk space and inodes after aggressive cleanup
       ansible.builtin.command:
-        cmd: >-
-          python3 -c "import os, json; docker_root = '/var/lib/docker' if os.path.exists('/var/lib/docker') else '/'; st = os.statvfs(docker_root); print(json.dumps({'docker_root': docker_root, 'free_gb': round((st.f_bavail * st.f_frsize) / (1024**3), 2), 'total_gb': round((st.f_blocks * st.f_frsize) / (1024**3), 2), 'free_inodes': st.f_favail, 'total_inodes': st.f_files}))"
+        cmd: |
+          python3 -c '
+          import os, json
+          docker_root = "/var/lib/docker" if os.path.exists("/var/lib/docker") else "/"
+          st = os.statvfs(docker_root)
+          print(json.dumps({
+              "docker_root": docker_root,
+              "free_gb": round((st.f_bavail * st.f_frsize) / (1024**3), 2),
+              "total_gb": round((st.f_blocks * st.f_frsize) / (1024**3), 2),
+              "free_inodes": st.f_favail,
+              "total_inodes": st.f_files,
+          }))
+          '
       register: erp_storage_recheck_raw
       changed_when: false
 
