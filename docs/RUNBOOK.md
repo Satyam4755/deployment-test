@@ -1412,6 +1412,7 @@ In the repository, open **Settings → Environments** and create two environment
 | Required reviewers | none |
 | Deployment branches | `main` |
 | Secret `CI_DEPLOY_SSH_KEY` | The contents of the private file `/tmp/ci_deploy` |
+| Secret `TAILSCALE_AUTHKEY` | Reusable/ephemeral Tailscale auth key so the runner can reach the development host |
 | Variable `TARGET_SERVER_HOST` | The development server address |
 | Variable `CI_DEPLOY_USER` | `ci-deploy` |
 | Variable `SSH_PORT` | `22222` |

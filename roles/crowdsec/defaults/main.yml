@@ -5,7 +5,8 @@ crowdsec_network: "crowdsec-net"
 
 # DNS servers for the CrowdSec container to avoid inheriting systemd-resolved stub (127.0.0.53).
 crowdsec_dns_servers:
-  - "192.168.0.1"
+  - "1.1.1.1"
+  - "1.0.0.1"
 
 # Local API client destination URL for internal cscli and agent communication.
 # LAPI listening address remains 0.0.0.0:8080; client queries loopback inside the container.

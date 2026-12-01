@@ -188,6 +188,18 @@ jobs:
     steps:
       - name: Checkout deployment repository
         uses: actions/checkout@v4
+
+      - name: Verify Tailscale authkey secret is present
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [ -z "$TAILSCALE_AUTHKEY" ]; then
+            echo "::error::Secret TAILSCALE_AUTHKEY is not set on the 'development' environment. Add it under Settings -> Environments -> development -> Secrets."
+            exit 1
+          fi
+
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4
         with:

@@ -120,9 +120,10 @@ mariadb_image: "mariadb:11.8"
 
 # --- Frappe applications ---
 # List of Frappe apps to install on the site. The image's init script or the
-# configurator should install these. If empty, only the base Frappe framework
-# is installed.
-frappe_site_apps: []
+# configurator installs these on fresh site creation.
+frappe_site_apps:
+  - erpnext
+  - dhanada
 
 # --- generic ---
 # Supported host baseline. Documentation refers to this variable rather than

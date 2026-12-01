@@ -201,7 +201,7 @@ networks: # network topology root
     external: true # managed independently; create via docker network create traefik-public
   docker-proxynet: # backchannel traefik <-> socket-proxy
     name: docker-proxynet # explicit name
-    internal: true # no internet gateway; isolated
+    external: true # created with internal: true by the traefik role, playbooks/site.yml, and playbooks/update.yml
   crowdsec-net: # private link between traefik and crowdsec
     name: {{ traefik_crowdsec_network | default('crowdsec-net') }} # explicit name
     external: true # created by the traefik role and by playbooks/site.yml

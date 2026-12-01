@@ -102,10 +102,12 @@ check_bouncer_registration() {
         echo "FAIL: Traefik bouncer not registered"
         return 1
     fi
+{% if crowdsec_firewall_bouncer_enabled | default(true) | bool %}
     if ! grep -qE '"name"[[:space:]]*:[[:space:]]*"firewall-host"' <<<"$bouncers"; then
         echo "FAIL: Host firewall bouncer not registered"
         return 1
     fi
+{% endif %}
 
     # The same call the Traefik plugin makes, from the same container and key.
     if ! docker exec traefik sh -c \

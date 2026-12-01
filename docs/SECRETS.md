@@ -311,7 +311,7 @@ Create two environments under **Settings → Environments**.
 |---|---|
 | Required reviewers | none |
 | Deployment branches | `main` |
-| Secrets | `CI_DEPLOY_SSH_KEY` |
+| Secrets | `CI_DEPLOY_SSH_KEY`, `TAILSCALE_AUTHKEY` |
 | Variables | `TARGET_SERVER_HOST`, `CI_DEPLOY_USER`, `SSH_PORT` |
 
 **`production`**

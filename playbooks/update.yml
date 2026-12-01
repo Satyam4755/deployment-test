@@ -99,9 +99,12 @@
       ansible.builtin.debug:
         msg: >-
           {{ item.item }}: currently
-          {{ (item.containers | default([]) | first | default({})).Config.Image
-             | default('not running') }} -> requesting {{ erp_image }}. Full deployment runs from a
+          {{ ((item.container | default({}, true)).Config | default({}, true)).Image
+             | default('not running', true) }} -> requesting {{ erp_image }}. Full deployment runs from a
           clean baseline, so a direct jump is expected rather than incremental.
+      loop: "{{ smoke_preflight.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
 
 - name: Deploy the requested version
   # The full stack, not just erp: a version bump can change the database

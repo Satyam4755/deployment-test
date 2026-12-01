@@ -28,9 +28,5 @@ crowdsec_telegram_enabled: false
 # Host firewall bouncer disabled in development; Traefik bouncer handles HTTP protection
 crowdsec_firewall_bouncer_enabled: false
 
-# CrowdSec container DNS configuration (bypasses systemd-resolved stub 127.0.0.53)
-crowdsec_dns_servers:
-  - "192.168.0.1"
-
 # CrowdSec Local API client destination URL
 crowdsec_lapi_url: "http://127.0.0.1:8080"
