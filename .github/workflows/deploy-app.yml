@@ -4,23 +4,20 @@ name: Deploy Application
 # - The pipeline holds exactly one SSH key (ci-deploy) and no passwords.
 # - It cannot read vault, cannot become root, cannot change infrastructure.
 # - It runs two root-owned scripts: erp-deploy and erp-smoke.
+# - Deploys accept immutable sha256:<64-hex> digests only; tags are rejected.
 # - Production requires approval from a designated reviewer (no self-review).
 # - Production runs only when explicitly requested via workflow_dispatch.
 #   A development deployment never triggers or queues production.
-# - A rollback is a deploy of an older version tag or digest. There is no separate job.
+# - A rollback is a deploy of an older image digest. There is no separate job.
 
 on:
   repository_dispatch:
     types: [deploy]
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Semantic version tag (e.g. 1.16.11 or v1.16.11) or sha256 digest'
-        required: false
-        type: string
       digest:
-        description: 'Immutable Docker image digest (sha256:<64 hex characters>), alternative to version'
-        required: false
+        description: 'Immutable Docker image digest (sha256:<64 lowercase hex characters>)'
+        required: true
         type: string
       environment:
         description: 'Target environment for initial deploy'
@@ -45,8 +42,7 @@ jobs:
     name: Prepare & Validate
     runs-on: ubuntu-latest
     outputs:
-      image_ref: ${{ steps.validate.outputs.image_ref }}
-      ref_type: ${{ steps.validate.outputs.ref_type }}
+      digest: ${{ steps.validate.outputs.digest }}
       environment: ${{ steps.validate.outputs.environment }}
       actor: ${{ steps.validate.outputs.actor }}
     steps:
@@ -59,19 +55,17 @@ jobs:
           # Event payloads are untrusted input. Pass them as environment
           # variables so the shell never parses their contents as code.
           EVENT_NAME: ${{ github.event_name }}
-          PAYLOAD_VERSION: ${{ github.event.client_payload.version }}
           PAYLOAD_DIGEST: ${{ github.event.client_payload.digest }}
           PAYLOAD_ENVIRONMENT: ${{ github.event.client_payload.environment }}
           PAYLOAD_ACTOR: ${{ github.event.client_payload.actor }}
-          INPUT_VERSION: ${{ github.event.inputs.version }}
           INPUT_DIGEST: ${{ github.event.inputs.digest }}
           INPUT_ENVIRONMENT: ${{ github.event.inputs.environment }}
           DEFAULT_ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "repository_dispatch" ]; then
-            if [ -z "$PAYLOAD_VERSION" ] && [ -z "$PAYLOAD_DIGEST" ]; then
-              echo "::error::Missing client_payload.version or client_payload.digest in repository_dispatch event"
+            if [ -z "$PAYLOAD_DIGEST" ]; then
+              echo "::error::Missing client_payload.digest in repository_dispatch event (digest-only deployments)"
               exit 1
             fi
             if [ -z "$PAYLOAD_ENVIRONMENT" ]; then
@@ -82,36 +76,19 @@ jobs:
               echo "::error::Automated repository_dispatch can only deploy to 'development'. Received: '$PAYLOAD_ENVIRONMENT'"
               exit 1
             fi
-            # Prefer immutable digest if the caller sends both digest and version metadata.
-            if [ -n "$PAYLOAD_DIGEST" ]; then
-              RAW_REF="$PAYLOAD_DIGEST"
-              INPUT_SOURCE="digest"
-            else
-              RAW_REF="$PAYLOAD_VERSION"
-              INPUT_SOURCE="auto"
-            fi
+            DIGEST="$PAYLOAD_DIGEST"
             ENV="$PAYLOAD_ENVIRONMENT"
             ACTOR="${PAYLOAD_ACTOR:-$DEFAULT_ACTOR}"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            if [ -n "$INPUT_VERSION" ] && [ -n "$INPUT_DIGEST" ]; then
-              echo "::error::Provide either 'version' or 'digest' input in workflow_dispatch, not both"
-              exit 1
-            fi
-            if [ -z "$INPUT_VERSION" ] && [ -z "$INPUT_DIGEST" ]; then
-              echo "::error::Missing image input in workflow_dispatch: provide either 'version' or 'digest'"
+            if [ -z "$INPUT_DIGEST" ]; then
+              echo "::error::Missing digest input in workflow_dispatch (digest-only deployments)"
               exit 1
             fi
             if [ -z "$INPUT_ENVIRONMENT" ]; then
               echo "::error::Missing environment input in workflow_dispatch"
               exit 1
             fi
-            if [ -n "$INPUT_DIGEST" ]; then
-              RAW_REF="$INPUT_DIGEST"
-              INPUT_SOURCE="digest"
-            else
-              RAW_REF="$INPUT_VERSION"
-              INPUT_SOURCE="auto"
-            fi
+            DIGEST="$INPUT_DIGEST"
             ENV="$INPUT_ENVIRONMENT"
             ACTOR="$DEFAULT_ACTOR"
           else
@@ -119,37 +96,15 @@ jobs:
             exit 1
           fi
 
-          # Trim leading/trailing whitespace.
-          RAW_REF="${RAW_REF#"${RAW_REF%%[![:space:]]*}"}"
-          RAW_REF="${RAW_REF%"${RAW_REF##*[![:space:]]}"}"
+          # Trim leading/trailing whitespace without altering digest case or content.
+          DIGEST="${DIGEST#"${DIGEST%%[![:space:]]*}"}"
+          DIGEST="${DIGEST%"${DIGEST##*[![:space:]]}"}"
 
-          # Validate either an immutable sha256 digest or a semantic version tag.
-          # A digest is never treated as a semantic version.
-          if [ "$INPUT_SOURCE" = "digest" ] || [[ "$RAW_REF" =~ ^[Ss][Hh][Aa]256: ]]; then
-            DIGEST="$(printf '%s' "$RAW_REF" | tr '[:upper:]' '[:lower:]')"
-            if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::Invalid digest format: '$RAW_REF'. Must be 'sha256:' followed by 64 hexadecimal characters."
-              exit 1
-            fi
-            IMAGE_REF="$DIGEST"
-            REF_TYPE="digest"
-          else
-            # Strip optional leading 'v'
-            VERSION="${RAW_REF#v}"
-
-            # Validate version format (semver required, latest forbidden)
-            if [ "$VERSION" = "latest" ]; then
-              echo "::error::The 'latest' tag is forbidden for deployments. Must be a semantic version (e.g. 1.16.11) or sha256 digest."
-              exit 1
-            fi
-
-            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-              echo "::error::Invalid version or digest format: '$RAW_REF'. Must be a valid semantic version (e.g. 1.16.11 or v1.16.11) or sha256 digest (sha256:<64 hex chars>)."
-              exit 1
-            fi
-
-            IMAGE_REF="$VERSION"
-            REF_TYPE="version"
+          # Enforce immutable digest-only deployments: tags, commit SHAs, and
+          # malformed digests are rejected.
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid digest format: '$DIGEST'. Deployments accept immutable sha256 digests only (^sha256:[0-9a-f]{64}$); tags such as 1.16.14, v1.16.14, latest, develop, or sha-<commit> are rejected."
+            exit 1
           fi
 
           if [[ ! "$ENV" =~ ^(development|production)$ ]]; then
@@ -157,27 +112,20 @@ jobs:
             exit 1
           fi
 
-          echo "image_ref=$IMAGE_REF" >> "$GITHUB_OUTPUT"
-          echo "ref_type=$REF_TYPE" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "environment=$ENV" >> "$GITHUB_OUTPUT"
           echo "actor=$ACTOR" >> "$GITHUB_OUTPUT"
-          if [ "$REF_TYPE" = "digest" ]; then
-            SUMMARY_LABEL="Digest"
-          else
-            SUMMARY_LABEL="Version"
-          fi
           {
             echo "### Deploy summary"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| $SUMMARY_LABEL | \`$IMAGE_REF\` |"
-            echo "| Reference type | \`$REF_TYPE\` |"
+            echo "| Digest | \`$DIGEST\` |"
             echo "| Environment | \`$ENV\` |"
             echo "| Trigger | ${{ github.event_name }} |"
             echo "| Actor | $ACTOR |"
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Validated: ${REF_TYPE}=${IMAGE_REF} environment=${ENV}"
+          echo "Validated: digest=${DIGEST} environment=${ENV}"
 
   deploy-development:
     name: Deploy Development
@@ -249,7 +197,7 @@ jobs:
           TARGET_SERVER_HOST: ${{ vars.TARGET_SERVER_HOST }}
           CI_DEPLOY_USER: ${{ vars.CI_DEPLOY_USER }}
           SSH_PORT: ${{ vars.SSH_PORT }}
-          IMAGE_REF: ${{ needs.prepare.outputs.image_ref }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
           DEPLOY_ACTOR: ${{ needs.prepare.outputs.actor }}
           DEPLOY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -257,7 +205,7 @@ jobs:
           set +x
           # The ci-deploy sudo rule preserves only these two metadata
           # variables, which the host script writes to its audit log.
-          REMOTE="DEPLOY_ACTOR=$(printf %q "$DEPLOY_ACTOR") DEPLOY_RUN_URL=$(printf %q "$DEPLOY_RUN_URL") sudo -n /usr/local/bin/erp-deploy \"$IMAGE_REF\""
+          REMOTE="DEPLOY_ACTOR=$(printf %q "$DEPLOY_ACTOR") DEPLOY_RUN_URL=$(printf %q "$DEPLOY_RUN_URL") sudo -n /usr/local/bin/erp-deploy \"$DIGEST\""
           ssh -o StrictHostKeyChecking=accept-new \
             -i ~/.ssh/id_deploy \
             -p "$SSH_PORT" \
@@ -337,7 +285,7 @@ jobs:
           TARGET_SERVER_HOST: ${{ vars.TARGET_SERVER_HOST }}
           CI_DEPLOY_USER: ${{ vars.CI_DEPLOY_USER }}
           SSH_PORT: ${{ vars.SSH_PORT }}
-          IMAGE_REF: ${{ needs.prepare.outputs.image_ref }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
           DEPLOY_ACTOR: ${{ needs.prepare.outputs.actor }}
           DEPLOY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -345,7 +293,7 @@ jobs:
           set +x
           # The ci-deploy sudo rule preserves only these two metadata
           # variables, which the host script writes to its audit log.
-          REMOTE="DEPLOY_ACTOR=$(printf %q "$DEPLOY_ACTOR") DEPLOY_RUN_URL=$(printf %q "$DEPLOY_RUN_URL") sudo -n /usr/local/bin/erp-deploy \"$IMAGE_REF\""
+          REMOTE="DEPLOY_ACTOR=$(printf %q "$DEPLOY_ACTOR") DEPLOY_RUN_URL=$(printf %q "$DEPLOY_RUN_URL") sudo -n /usr/local/bin/erp-deploy \"$DIGEST\""
           ssh -o StrictHostKeyChecking=accept-new \
             -i ~/.ssh/id_deploy \
             -p "$SSH_PORT" \
@@ -372,15 +320,14 @@ jobs:
     if: needs.deploy-production.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Publish the deployed reference
+      - name: Publish the deployed digest
         run: |
           {
             echo "### Release deployed"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| Reference type | \`${{ needs.prepare.outputs.ref_type }}\` |"
-            echo "| Reference | \`${{ needs.prepare.outputs.image_ref }}\` |"
+            echo "| Digest | \`${{ needs.prepare.outputs.digest }}\` |"
             echo "| Environment | \`${{ needs.prepare.outputs.environment }}\` |"
             echo "| Actor | \`${{ needs.prepare.outputs.actor }}\` |"
             echo "| Run | ${{ github.run_id }} |"
