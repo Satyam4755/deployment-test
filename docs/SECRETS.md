@@ -311,7 +311,7 @@ Create two environments under **Settings → Environments**.
 |---|---|
 | Required reviewers | none |
 | Deployment branches | `main` |
-| Secrets | `CI_DEPLOY_SSH_KEY`, `TAILSCALE_AUTHKEY` |
+| Secrets | `CI_DEPLOY_SSH_KEY`, `TAILSCALE_AUTH_KEY` |
 | Variables | `TARGET_SERVER_HOST`, `CI_DEPLOY_USER`, `SSH_PORT` |
 
 **`production`**
@@ -734,10 +734,10 @@ ansible-playbook -i inventory/inventory.yml --limit production -e target_env=pro
   --private-key ~/.ssh/id_ed25519 playbooks/update.yml
 ```
 
-`erp_image` is the image identity and must be a `sha256:` digest. The digest
-is recorded in `/var/log/erp-deploys.log` and in the last successful run
-summary. `erp_image_version` is only a human-readable label; it is not a
-deploy target. See ADR-004 in [`DECISIONS.md`](DECISIONS.md#adr-004--pin-by-digest-not-tag).
+`erp_image_digest` is the image identity and must be a lowercase `sha256:`
+digest. The digest is recorded in `/var/log/erp-deploys.log` and in the last
+successful run summary. See ADR-004 in
+[`DECISIONS.md`](DECISIONS.md#adr-004--pin-by-digest-not-tag).
 
 That path needs the vault, which is exactly why it is not the pipeline's path.
 

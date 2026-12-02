@@ -1,18 +1,10 @@
 ---
 # The image repository names the registry namespace the business owns, so it
 # is a confidential identifier and is defined once in group_vars/all/main.yml
-# as `{{ vault_app_image_repository }}`. The image reference is constructed as
-# repository:version or repository@sha256:digest.
-erp_image_version: "1.16.14"
+# as `{{ vault_app_image_repository }}`. The image reference is strictly
+# repository@sha256:<digest>; tagged references are never used.
 erp_image_digest: ""
-erp_image_ref: >-
-  {{ (erp_image_digest | default('', true) | string | trim | length > 0)
-     | ternary(erp_image_digest | default('', true) | string | trim | lower,
-               ((erp_image_version | string | trim) is match('^[Ss][Hh][Aa]256:'))
-               | ternary(erp_image_version | string | trim | lower,
-                         (erp_image_version | string | trim) | regex_replace('^v', ''))) }}
-erp_image: >-
-  {{ erp_image_repository }}{{ (erp_image_ref is match('^sha256:')) | ternary('@', ':') }}{{ erp_image_ref }}
+erp_image: "{{ erp_image_repository }}@{{ erp_image_digest | string | trim }}"
 
 # --- initial site configuration -----------------------------------------
 # Applied once by the one-shot configurator, immediately after the site is

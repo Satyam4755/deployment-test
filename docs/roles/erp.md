@@ -108,11 +108,11 @@ flowchart LR
 
 | Variable | Default or source | Required | What it controls |
 |---|---|---|---|
-| `erp_image` | A pinned image reference, normally by digest, for a deploy | yes | The exact application image |
-| `erp_image_version` | Human-readable label, such as the build version | no | Used in records and the deploy label; not the identity of the image |
+| `erp_image_digest` | Environment-specific `sha256:<64-hex>` digest (`group_vars/<env>/main.yml` or `-e`) | yes | Immutable image digest for `development` or `production` |
+| `erp_image` | `{{ erp_image_repository }}@{{ erp_image_digest }}` | yes | The exact application image (`@sha256:...` only; never `:tag`) |
 | `erp_image_repository` | `vault_app_image_repository` | yes | Registry namespace and image name. Confidential: it names the account the business owns |
 
-A tag is a name. A digest is the content. The deployment pipeline approves and deploys a digest, so the bytes that passed development are the bytes that run in production. The version label is for people and for the deploy record; it is not the identity of the image.
+A tag is a name. A digest is the content. The deployment pipeline approves and deploys a digest, so the bytes that passed development are the bytes that run in production. Tagged image references are never used.
 
 ### Site and paths
 

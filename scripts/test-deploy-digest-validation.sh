@@ -101,5 +101,190 @@ for ev, bad_ref, env_name in invalid_cases:
     rc, log, _ = run_validate(ev, bad_ref, env_name)
     assert rc != 0, f"Expected rejection for {ev} ref={bad_ref!r} env={env_name}, but rc=0"
 
+# Verify deploy-app.yml checks host erp-deploy schema before executing it
+for job_name in ("deploy-development", "deploy-production"):
+    steps = wf["jobs"][job_name]["steps"]
+    step_names = [s.get("name", "") for s in steps]
+    verify_idx = next(
+        i for i, n in enumerate(step_names) if "Verify host erp-deploy" in n
+    )
+    deploy_idx = next(
+        i for i, n in enumerate(step_names) if n == "Deploy application image"
+    )
+    assert verify_idx < deploy_idx, (
+        f"{job_name}: host erp-deploy verification must run before deployment"
+    )
+    assert "erp-deploy-schema: digest-only-v1" in steps[verify_idx]["run"], (
+        f"{job_name}: verification step must check digest-only-v1 schema"
+    )
+
 print(f"Digest-only workflow validation tests passed ({3} valid, {len(invalid_cases)} rejected cases).")
+PY
+
+# Verify roles/erp/templates/erp-deploy.j2 accepts sha256 digests directly,
+# constructs <repo>@sha256:<digest>, and rejects semantic versions/invalid refs.
+erp_deploy_tpl="${repo_root}/roles/erp/templates/erp-deploy.j2"
+grep -q '^# erp-deploy-schema: digest-only-v1$' "$erp_deploy_tpl"
+
+"$PYTHON_BIN" - "$erp_deploy_tpl" <<'PY'
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+
+tpl_path = sys.argv[1]
+with open(tpl_path, "r", encoding="utf-8") as fh:
+    script_text = fh.read().replace("{{ erp_image_repository }}", "ghcr.io/knapsfs/dhanada")
+
+with tempfile.TemporaryDirectory() as tmp:
+    bin_dir = os.path.join(tmp, "bin")
+    app_dir = os.path.join(tmp, "app")
+    os.makedirs(bin_dir)
+    os.makedirs(app_dir)
+
+    script_path = os.path.join(tmp, "erp-deploy")
+    conf_path = os.path.join(tmp, "deploy.conf")
+    log_path = os.path.join(tmp, "erp-deploys.log")
+    compose_path = os.path.join(app_dir, "compose.yaml")
+
+    # Patch host paths to temp paths and disable chown for unprivileged test run
+    patched = (
+        script_text
+        .replace('CONFIG_FILE="/etc/erp/deploy.conf"', f'CONFIG_FILE="{conf_path}"')
+        .replace('DEPLOY_LOG="/var/log/erp-deploys.log"', f'DEPLOY_LOG="{log_path}"')
+        .replace('chown root:root "$DEPLOY_LOG"', 'true')
+    )
+    if sys.platform == "darwin":
+        # macOS BSD sed requires an explicit empty extension after -i and Bash 3.2
+        # keeps double backslashes in ${var//./\\.}.
+        patched = patched.replace('sed -i -E', "sed -i '' -E").replace(
+            'REPO_ESC="${IMAGE_REPO//./\\\\.}"', 'REPO_ESC="${IMAGE_REPO//./\\.}"'
+        )
+    with open(script_path, "w", encoding="utf-8") as fh:
+        fh.write(patched)
+    os.chmod(script_path, 0o755)
+
+    with open(conf_path, "w", encoding="utf-8") as fh:
+        fh.write(
+            f'APP_DIR="{app_dir}"\n'
+            f'COMPOSE_FILE="{compose_path}"\n'
+            'SITE_NAME="test.example.com"\n'
+            'DOMAIN="test.example.com"\n'
+            'ENVIRONMENT="development"\n'
+        )
+
+    for stub_name in ("docker", "curl"):
+        stub_path = os.path.join(bin_dir, stub_name)
+        with open(stub_path, "w", encoding="utf-8") as fh:
+            fh.write("#!/usr/bin/env bash\nexit 0\n")
+        os.chmod(stub_path, 0o755)
+
+    valid_digest = "sha256:" + "0123456789abcdef" * 4
+    compose_initial = (
+        'services:\n'
+        '  asset-syncer:\n'
+        '    image: "ghcr.io/knapsfs/dhanada:1.16.14"\n'
+        '    command:\n'
+        '      - |\n'
+        '        VERSION="1.16.14"\n'
+        '  backend:\n'
+        '    image: "ghcr.io/knapsfs/dhanada:1.16.14"\n'
+    )
+    with open(compose_path, "w", encoding="utf-8") as fh:
+        fh.write(compose_initial)
+
+    env = os.environ.copy()
+    env["PATH"] = bin_dir + ":" + env["PATH"]
+    env["DEPLOY_ACTOR"] = "tester"
+    env["DEPLOY_RUN_URL"] = "https://example.invalid/runs/1"
+
+    ok = subprocess.run([script_path, valid_digest], env=env, capture_output=True, text=True)
+    assert ok.returncode == 0, f"erp-deploy rejected valid digest: {ok.stdout}\n{ok.stderr}"
+    updated_compose = open(compose_path, "r", encoding="utf-8").read()
+    expected_ref = f"ghcr.io/knapsfs/dhanada@{valid_digest}"
+    assert updated_compose.count(f'image: "{expected_ref}"') == 2, updated_compose
+    assert f'VERSION="{valid_digest}"' in updated_compose, updated_compose
+
+    for bad_input in ("1.16.14", "v1.16.14", "latest", "sha256:abc", "SHA256:" + "a" * 64):
+        bad = subprocess.run([script_path, bad_input], env=env, capture_output=True, text=True)
+        assert bad.returncode != 0, f"erp-deploy unexpectedly accepted {bad_input!r}"
+
+print("erp-deploy template digest-only tests passed (1 valid, 5 rejected cases).")
+PY
+
+# Verify Ansible group_vars, defaults, and compose.yaml.j2 enforce digest-only
+# references (<repo>@sha256:<digest>) with no erp_image_version or 1.16.14 fallback.
+"$PYTHON_BIN" - "$repo_root" <<'PY'
+import os
+import re
+import sys
+import yaml
+from jinja2 import Environment
+
+root = sys.argv[1]
+all_vars = yaml.safe_load(open(os.path.join(root, "group_vars/all/main.yml"), encoding="utf-8"))
+dev_vars = yaml.safe_load(open(os.path.join(root, "group_vars/development/main.yml"), encoding="utf-8"))
+prod_vars = yaml.safe_load(open(os.path.join(root, "group_vars/production/main.yml"), encoding="utf-8"))
+erp_defaults = yaml.safe_load(open(os.path.join(root, "roles/erp/defaults/main.yml"), encoding="utf-8"))
+
+for name, cfg in (("group_vars/all", all_vars), ("roles/erp/defaults", erp_defaults)):
+    assert "erp_image_version" not in cfg, f"{name} must not define erp_image_version"
+    assert "erp_image_ref" not in cfg, f"{name} must not define erp_image_ref"
+    assert "@" in cfg["erp_image"] and ":" not in cfg["erp_image"].split("@")[0], (
+        f"{name}.erp_image must use '@' digest separator only: {cfg['erp_image']}"
+    )
+
+assert "erp_image_digest" in dev_vars, "group_vars/development/main.yml must define erp_image_digest"
+assert "erp_image_digest" in prod_vars, "group_vars/production/main.yml must define erp_image_digest"
+
+# Render erp_image and compose.yaml.j2 with knapsdocker/dhanada + sha256 digest
+digest = "sha256:" + "0123456789abcdef" * 4
+env = Environment()
+env.filters["ternary"] = lambda val, true_val, false_val: true_val if val else false_val
+env.filters["bool"] = bool
+erp_image = env.from_string(all_vars["erp_image"]).render(
+    erp_image_repository="knapsdocker/dhanada",
+    erp_image_digest=digest,
+)
+assert erp_image == f"knapsdocker/dhanada@{digest}", f"Unexpected erp_image: {erp_image}"
+
+compose_tpl = open(os.path.join(root, "roles/erp/templates/compose.yaml.j2"), encoding="utf-8").read()
+rendered_compose = env.from_string(compose_tpl).render(
+    erp_image=erp_image,
+    erp_image_digest=digest,
+    site_name="local.knaps.app",
+    domain="local.knaps.app",
+    base_dir="/home/deployowner/app_server_dev",
+    traefik_cert_resolver="cloudflare",
+    traefik_crowdsec_enabled=False,
+    traefik_origin_cloudflare_only=False,
+    frappe_enable_logger=True,
+    frappe_host_name="https://local.knaps.app",
+    frappe_email_enabled=False,
+    frappe_mail_server="",
+    frappe_mail_port=587,
+    frappe_mail_login="",
+    frappe_mail_use_ssl=False,
+    frappe_mail_use_tls=True,
+    frappe_auto_email_id="",
+    frappe_email_sender_name="Dhanada",
+    frappe_site_apps=["erpnext", "dhanada"],
+)
+compose_doc = yaml.safe_load(rendered_compose)
+for svc in (
+    "asset-syncer",
+    "configurator",
+    "backend",
+    "websocket",
+    "frappe-frontend",
+    "queue-short",
+    "queue-long",
+    "scheduler",
+):
+    img = compose_doc["services"][svc]["image"]
+    assert img == f"knapsdocker/dhanada@{digest}", f"{svc} rendered unexpected image: {img}"
+assert "knapsdocker/dhanada:" not in rendered_compose, "compose.yaml.j2 must never render :<tag>"
+
+print("Ansible/Compose digest-only template tests passed.")
 PY

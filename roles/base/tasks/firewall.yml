@@ -128,6 +128,14 @@
           iptables -A "$CHAIN" -o lo -j ACCEPT
           iptables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
+          # Allow container-originated DNS queries (UDP/TCP 53) so containers
+          # with explicit resolvers (e.g. CrowdSec) can resolve external hosts
+          # without opening any inbound port on external interfaces.
+          iptables -A "$CHAIN" -i br-+ -p udp --dport 53 -j ACCEPT
+          iptables -A "$CHAIN" -i br-+ -p tcp --dport 53 -j ACCEPT
+          iptables -A "$CHAIN" -i docker0 -p udp --dport 53 -j ACCEPT
+          iptables -A "$CHAIN" -i docker0 -p tcp --dport 53 -j ACCEPT
+
           # Published port -> the only host that should own it is the edge
           # proxy. Everything a container exposes beyond the allowlist is
           # dropped, which makes "no published ports" an enforced guarantee

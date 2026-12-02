@@ -145,6 +145,35 @@
     owner: "{{ deploy_owner_user }}"
     group: "{{ deploy_owner_user }}"
 
+- name: Ensure DOCKER-USER permits container-originated DNS before CrowdSec starts
+  # apply-docker-user-rules in roles/base drops unmatched forwarded packets in
+  # DOCKER-USER. Ensure UDP/TCP 53 from Docker bridges is permitted before
+  # CrowdSec starts, even when crowdsec.yml/site.yml/update.yml runs standalone.
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      if ! iptables -S DOCKER-USER >/dev/null 2>&1; then
+        exit 0
+      fi
+      changed=0
+      for iface in br-+ docker0; do
+        for proto in udp tcp; do
+          if ! iptables -C DOCKER-USER -i "$iface" -p "$proto" --dport 53 -j ACCEPT 2>/dev/null; then
+            iptables -I DOCKER-USER 1 -i "$iface" -p "$proto" --dport 53 -j ACCEPT
+            changed=1
+          fi
+        done
+      done
+      if [ "$changed" -eq 1 ]; then
+        echo "CROWDSEC_DNS_RULE_ADDED"
+      fi
+    executable: /bin/bash
+  register: crowdsec_docker_dns_rule
+  changed_when: "'CROWDSEC_DNS_RULE_ADDED' in (crowdsec_docker_dns_rule.stdout | default(''))"
+  when:
+    - base_firewall_docker_user_rules | default(true) | bool
+    - not ansible_check_mode
+
 - name: Start crowdsec
   community.docker.docker_compose_v2:
     project_src: "{{ base_dir }}/crowdsec"

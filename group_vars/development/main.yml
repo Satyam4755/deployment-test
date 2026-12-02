@@ -3,6 +3,10 @@
 env_name: "development"
 base_dir: "{{ deploy_owner_home }}/app_server_dev"
 
+# Environment-specific immutable image digest (sha256:<64 lowercase hex chars>).
+# Override per deployment via `-e erp_image_digest=sha256:...` or set here.
+erp_image_digest: ""
+
 # Edge mode: Cloudflare DNS-01 validation
 traefik_cert_resolver: "cloudflare"
 traefik_trusted_ips:

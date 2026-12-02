@@ -104,6 +104,49 @@ if changed:
         handle.write("\n")
 PY
 
+
+# For local.knaps.app, reuse the existing local-prod database credentials.
+# This intentionally makes both sites point to the same database.
+if [[ "$SITE_NAME" == "local.knaps.app" ]]; then
+    SYNC_DB_FROM_SITE="local-prod.knaps.app" python3 - <<'PY_SYNC'
+import json
+import os
+import stat
+import tempfile
+
+sites = "/home/frappe/frappe-bench/sites"
+source = os.path.join(sites, os.environ["SYNC_DB_FROM_SITE"], "site_config.json")
+target = os.path.join(sites, os.environ["SITE_NAME"], "site_config.json")
+
+with open(source) as f:
+    source_config = json.load(f)
+with open(target) as f:
+    target_config = json.load(f)
+
+keys = ("db_name", "db_user", "db_password")
+if not all(source_config.get(k) for k in keys):
+    raise SystemExit("Reference site is missing required database credentials.")
+
+for key in keys:
+    target_config[key] = source_config[key]
+
+mode = stat.S_IMODE(os.stat(target).st_mode)
+fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(target))
+try:
+    with os.fdopen(fd, "w") as f:
+        json.dump(target_config, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.chmod(temp_path, mode)
+    os.replace(temp_path, target)
+except Exception:
+    if os.path.exists(temp_path):
+        os.unlink(temp_path)
+    raise
+
+print("Database credentials synchronized from reference site.")
+PY_SYNC
+fi
+
 # Verify that Frappe can connect to the database with the site's own credentials
 echo "Verifying Frappe database connectivity for ${SITE_NAME}..."
 bench --site "$SITE_NAME" mariadb --skip-ssl -e "SELECT 1;" >/dev/null

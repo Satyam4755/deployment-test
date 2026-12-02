@@ -3,6 +3,10 @@
 env_name: "production"
 base_dir: "{{ deploy_owner_home }}/app_server"
 
+# Environment-specific immutable image digest (sha256:<64 lowercase hex chars>).
+# Override per deployment via `-e erp_image_digest=sha256:...` or set here.
+erp_image_digest: ""
+
 # Edge mode: Cloudflare proxy (orange cloud, DNS-01).
 # Create the proxied DNS record before applying this configuration; otherwise
 # the origin allowlist rejects requests that do not arrive through Cloudflare.

@@ -9,7 +9,7 @@ services:
       - -c
       - |
         set -euo pipefail
-        VERSION="{{ erp_image_ref }}"
+        VERSION="{{ erp_image_digest | string | trim }}"
         MARKER="/mnt/assets_vol/.built-for-$${VERSION}"
         echo "Refreshing assets in anonymous volume (image version $${VERSION})...";
 
@@ -37,7 +37,8 @@ services:
             for k, v in assets.items():
                 rel = v.replace('/assets/', '/').lstrip('/')
                 target = os.path.join(base_dir, rel)
-                if not os.path.exists(target):
+                resolved = os.path.realpath(target)
+                if not os.path.isfile(resolved):
                     if verbose:
                         print(f'ERROR: Asset {v} referenced in assets.json not found at {target}!')
                     missing += 1
@@ -54,6 +55,53 @@ services:
         sys.exit(0)
         " "$$dir" "$$verbose"
         }
+
+        # Ensure every app's public directory in apps/<app>/<app>/public is
+        # symlinked into sites/assets/<app>. Multi-stage Docker builds can omit
+        # or dereference these symlinks, causing `bench build --production` to
+        # write bundles into apps/<app>/<app>/public/dist/ and record them in
+        # assets.json while sites/assets/<app>/ lacks the newly built files.
+        ensure_asset_symlinks() {
+          python3 - <<'PY'
+        import os
+        import shutil
+
+        apps_dir = "/home/frappe/frappe-bench/apps"
+        assets_dir = "/home/frappe/frappe-bench/sites/assets"
+        os.makedirs(assets_dir, exist_ok=True)
+
+        if os.path.isdir(apps_dir):
+            for app in sorted(os.listdir(apps_dir)):
+                app_root = os.path.join(apps_dir, app)
+                if not os.path.isdir(app_root):
+                    continue
+                candidates = []
+                default_pub = os.path.join(app_root, app, "public")
+                if os.path.isdir(default_pub):
+                    candidates.append((app, default_pub))
+                else:
+                    for entry in sorted(os.listdir(app_root)):
+                        if entry.startswith(".") or entry in ("node_modules", "__pycache__"):
+                            continue
+                        pub = os.path.join(app_root, entry, "public")
+                        if os.path.isdir(pub):
+                            candidates.append((entry, pub))
+                for mod_name, public_dir in candidates:
+                    link_path = os.path.join(assets_dir, mod_name)
+                    target = os.path.relpath(public_dir, assets_dir)
+                    if os.path.islink(link_path):
+                        if os.path.realpath(link_path) == os.path.realpath(public_dir):
+                            continue
+                        os.unlink(link_path)
+                    elif os.path.isdir(link_path):
+                        shutil.rmtree(link_path)
+                    elif os.path.exists(link_path):
+                        os.unlink(link_path)
+                    os.symlink(target, link_path)
+        PY
+        }
+
+        ensure_asset_symlinks
 
         # Build assets only if needed. Asset validation is based on actual
         # asset availability on disk, not only a version marker. If the marker
@@ -93,8 +141,15 @@ services:
         print("Verified socketio_port:", verified["socketio_port"])
         PY
           echo "Marker missing or required assets not present for $${VERSION}; running bench build --production.";
+          # Remove any stale manifest from an earlier build so esbuild
+          # regenerates assets.json from scratch rather than merging old hashes.
+          rm -f /home/frappe/frappe-bench/sites/assets/assets.json /home/frappe/frappe-bench/sites/assets/assets-rtl.json;
           bench build --production;
+          ensure_asset_symlinks;
         fi
+
+        echo "Validating built assets in container...";
+        validate_assets "/home/frappe/frappe-bench/sites/assets" 1
 
         if command -v rsync &> /dev/null; then
           rsync -aL --delete --exclude '.built-for-*' /home/frappe/frappe-bench/sites/assets/ /mnt/assets_vol/;
@@ -119,11 +174,16 @@ services:
     container_name: configurator
     image: "{{ erp_image }}"
     pull_policy: missing
+    entrypoint: []
     command:
       - bash
       - -c
       - >
         set -euo pipefail;
+        if [[ ! -s /home/frappe/frappe-bench/sites/assets/assets.json ]]; then
+          echo "ERROR: /home/frappe/frappe-bench/sites/assets/assets.json is missing or empty; asset-syncer must populate assets-vol first." >&2;
+          exit 1;
+        fi;
         bench set-config -g db_host $$DB_HOST;
         bench set-config -gp db_port $$DB_PORT;
         bench set-config -g redis_cache "redis://$$REDIS_CACHE";
@@ -174,6 +234,7 @@ services:
     container_name: backend
     image: "{{ erp_image }}"
     pull_policy: missing
+    entrypoint: []
     command: ["bench", "serve", "--port", "8000"]
     volumes:
       - sites-vol:/home/frappe/frappe-bench/sites

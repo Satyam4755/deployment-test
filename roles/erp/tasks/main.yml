@@ -1,4 +1,15 @@
 ---
+- name: Fail if erp_image_digest is missing or malformed
+  ansible.builtin.assert:
+    that:
+      - erp_image_digest is defined
+      - (erp_image_digest | string | trim) is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      erp_image_digest is mandatory and must match ^sha256:[0-9a-f]{64}$
+      (e.g. -e erp_image_digest=sha256:<64 lowercase hex chars> or set in
+      group_vars/<env>/main.yml). Got '{{ erp_image_digest | default("<unset>") }}'.
+    quiet: true
+
 - name: Fail if placeholder application secrets are used
   # A missing vault key counts as a placeholder, so we fail with a clear
   # message rather than an undefined-variable error. The mail password is only

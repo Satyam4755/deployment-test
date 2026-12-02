@@ -1412,7 +1412,7 @@ In the repository, open **Settings → Environments** and create two environment
 | Required reviewers | none |
 | Deployment branches | `main` |
 | Secret `CI_DEPLOY_SSH_KEY` | The contents of the private file `/tmp/ci_deploy` |
-| Secret `TAILSCALE_AUTHKEY` | Reusable/ephemeral Tailscale auth key so the runner can reach the development host |
+| Secret `TAILSCALE_AUTH_KEY` | Reusable/ephemeral Tailscale auth key so the runner can reach the development host |
 | Variable `TARGET_SERVER_HOST` | The development server address |
 | Variable `CI_DEPLOY_USER` | `ci-deploy` |
 | Variable `SSH_PORT` | `22222` |
@@ -1695,8 +1695,8 @@ ansible-playbook -i inventory/inventory.yml \
   playbooks/update.yml
 ```
 
-`erp_image` must be a `sha256:` digest. `erp_image_version` is only a
-human-readable label; it is not a deploy target. See ADR-004 in
+`erp_image_digest` must be a lowercase `sha256:` digest (`^sha256:[0-9a-f]{64}$`).
+Tagged ERP image references are forbidden. See ADR-004 in
 [`DECISIONS.md`](DECISIONS.md#adr-004--pin-by-digest-not-tag).
 
 ### 15.5 Change configuration

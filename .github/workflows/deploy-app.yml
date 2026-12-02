@@ -141,12 +141,12 @@ jobs:
 
       - name: Verify Tailscale authkey secret is present
         env:
-          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
           set -euo pipefail
           set +x
-          if [ -z "$TAILSCALE_AUTHKEY" ]; then
-            echo "::error::Secret TAILSCALE_AUTHKEY is not set on the 'development'" \
+          if [ -z "$TAILSCALE_AUTH_KEY" ]; then
+            echo "::error::Secret TAILSCALE_AUTH_KEY is not set on the 'development'" \
               "environment. Add it under Settings -> Environments -> development -> Secrets."
             exit 1
           fi
@@ -154,7 +154,7 @@ jobs:
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4
         with:
-          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          authkey: ${{ secrets.TAILSCALE_AUTH_KEY }}
 
       - name: Resolve credentials from environment secrets
         env:
@@ -194,6 +194,25 @@ jobs:
             fi
           done
           echo "Runtime identity variables present (values not shown)"
+
+      - name: Verify host erp-deploy script supports digest-only deploys
+        env:
+          TARGET_SERVER_HOST: ${{ vars.TARGET_SERVER_HOST }}
+          CI_DEPLOY_USER: ${{ vars.CI_DEPLOY_USER }}
+          SSH_PORT: ${{ vars.SSH_PORT }}
+        run: |
+          set -euo pipefail
+          set +x
+          if ! ssh -o StrictHostKeyChecking=accept-new \
+            -i ~/.ssh/id_deploy \
+            -p "$SSH_PORT" \
+            "$CI_DEPLOY_USER@$TARGET_SERVER_HOST" \
+            "grep -q '^# erp-deploy-schema: digest-only-v1$' /usr/local/bin/erp-deploy"; then
+            echo "::error::Host /usr/local/bin/erp-deploy is outdated and does not" \
+              "support digest-only deployments. Run Ansible (--tags deploy_scripts)" \
+              "to update /usr/local/bin/erp-deploy before re-running this workflow."
+            exit 1
+          fi
 
       - name: Deploy application image
         env:
@@ -282,6 +301,25 @@ jobs:
             fi
           done
           echo "Runtime identity variables present (values not shown)"
+
+      - name: Verify host erp-deploy script supports digest-only deploys
+        env:
+          TARGET_SERVER_HOST: ${{ vars.TARGET_SERVER_HOST }}
+          CI_DEPLOY_USER: ${{ vars.CI_DEPLOY_USER }}
+          SSH_PORT: ${{ vars.SSH_PORT }}
+        run: |
+          set -euo pipefail
+          set +x
+          if ! ssh -o StrictHostKeyChecking=accept-new \
+            -i ~/.ssh/id_deploy \
+            -p "$SSH_PORT" \
+            "$CI_DEPLOY_USER@$TARGET_SERVER_HOST" \
+            "grep -q '^# erp-deploy-schema: digest-only-v1$' /usr/local/bin/erp-deploy"; then
+            echo "::error::Host /usr/local/bin/erp-deploy is outdated and does not" \
+              "support digest-only deployments. Run Ansible (--tags deploy_scripts)" \
+              "to update /usr/local/bin/erp-deploy before re-running this workflow."
+            exit 1
+          fi
 
       - name: Deploy application image
         env:

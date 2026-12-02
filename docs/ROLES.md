@@ -197,9 +197,9 @@ the shared alias and `vault_domain` is its environment-specific encrypted
 source. Sharing the alias does not share the value or vault password. See
 [ADR-026](DECISIONS.md#adr-026--confidential-identifiers-live-in-the-vault-and-the-repository-is-non-identifying).
 
-`erp_image` is the image identity. It is normally a `sha256:` digest for a
-deploy. `erp_image_version` is a human-readable label used in records; it is
-not the identity of the image.
+`erp_image_digest` is the immutable `sha256:` digest for a deploy and is set
+independently per environment (`group_vars/<env>/main.yml` or `-e`). `erp_image`
+always resolves to `{{ erp_image_repository }}@{{ erp_image_digest }}`.
 
 ### Version pins
 
@@ -329,8 +329,7 @@ This is what lets the pipeline deploy without a vault or an application secret.
 
 | Change | Edit | Apply with |
 |---|---|---|
-| Application image | Dispatch a digest to the deploy workflow, or set `erp_image` for a Lane 1 rollout | The deploy workflow, or `update.yml` |
-| Human-readable version label | `erp_image_version` | The next deploy or provisioning run |
+| Application image | Dispatch a digest to the deploy workflow, or set `erp_image_digest` per environment for a Lane 1 rollout | The deploy workflow, or `update.yml` |
 | Domain, site name or dashboard host | `vault_domain`, `vault_site_name`, `vault_traefik_dashboard_host` in the environment vault | `site.yml` |
 | Edge mode | `traefik_cert_resolver` and `traefik_trusted_ips` in `group_vars/<env>/main.yml`; `traefik_origin_cloudflare_only` defaults in `group_vars/all/main.yml` and is overridden per environment for proxy mode | `traefik.yml` and then `site.yml` |
 | Rate limits | `traefik_rate_average`, `traefik_rate_burst`, `frappe_rate_average`, `frappe_rate_burst` | `traefik.yml` |
